@@ -30,9 +30,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #demo { margin: 0 20px 16px; padding: 10px 12px; background: #eef2f8; border-radius: 4px; font-size: 15px; }
 #overview { padding: 0 20px 20px; color: var(--soft); }
 
-.key { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; color: var(--ink); }
-.dot { display: inline-block; width: 12px; height: 12px; margin-right: 10px; border-radius: 50%; background: var(--ink); }
-.dot.late { background: #e0480b; } .dot.guess { background: #8a9098; }
+.types { margin: 16px 0 0; padding: 0; border: 0; color: var(--ink); }
+.types legend { padding: 0 0 4px; font-weight: 600; }
+.types label { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }
+.types input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--ink); }
+.types span { flex: 1; line-height: 1.2; }
+.types b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.key-note { margin-top: 12px; font-size: 15px; }
+.key-icon { flex: none; width: 24px; height: 24px; }
 
 .board { background: var(--board); padding: 14px 20px 16px; }
 .board .top { display: flex; justify-content: space-between; align-items: center; }
@@ -46,6 +51,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .now .delay { font-weight: 600; margin-top: 4px; }
 .now .meta { color: var(--soft); font-size: 15px; margin-top: 4px; }
 .late { color: var(--late); } .ontime { color: var(--good); }
+.ride { min-height: 44px; width: 100%; margin-top: 14px; background: var(--ink); color: #fff; border: 0; border-radius: 4px; font-weight: 600; }
+.ride:hover { background: #33383f; }
 .notice { padding: 12px 20px; background: #fdeceb; color: #7d1a14; }
 
 .stops { list-style: none; margin: 0; padding: 12px 20px 20px; }
@@ -63,8 +70,22 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .stops small { font-size: 14px; color: var(--soft); }
 .stops small.late { color: var(--late); }
 #foot { margin-top: auto; padding: 14px 20px; border-top: 1px solid var(--rule); color: var(--soft); font-size: 14px; }
+#credit { padding: 0 20px 14px; font-size: 14px; }
+#credit a, .dev a { color: var(--track); }
 
-.pin { width: 26px; height: 26px; border-radius: 50%; background: var(--board); border: 4px solid var(--ink); box-shadow: 0 0 0 3px #fff; }
+.page { display: block; height: auto; min-height: 100dvh; padding: 32px 16px; background: #eef2f8; }
+.dev { max-width: 480px; margin: 0 auto; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; }
+.dev dl { margin: 0; padding: 20px 20px 4px; }
+.dev dt { color: var(--soft); font-size: 15px; }
+.dev dd { margin: 0 0 16px; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.dev .back { padding: 14px 20px; border-top: 1px solid var(--rule); }
+
+.pin { z-index: 1; width: 42px; height: 42px; padding: 5px; border-radius: 50%; background: var(--board); border: 3px solid var(--ink); box-shadow: 0 2px 8px rgb(0 0 0 / .45); }
+.pin img { display: block; width: 100%; height: 100%; }
+.basemap { display: flex; padding: 3px; background: #fff; border-radius: 6px; box-shadow: 0 1px 5px rgb(0 0 0 / .35); }
+.basemap button { min-height: 36px; padding: 0 14px; background: none; border: 0; border-radius: 4px; font: 600 15px/1 'Anek Latin Variable', system-ui, sans-serif; }
+.basemap button:hover { background: #eef2f8; }
+.basemap button[aria-pressed='true'] { background: var(--ink); color: #fff; }
 .maplibregl-popup-content { font: 500 15px/1.35 'Anek Latin Variable', system-ui, sans-serif; color: var(--ink); padding: 8px 12px; }
 
 @media (max-width: 760px) {

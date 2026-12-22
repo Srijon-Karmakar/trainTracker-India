@@ -47,7 +47,7 @@ export function buildTrack(line, stops) {
   return { coords, along, marks };
 }
 
-function toAlong({ marks, along }, km) {
+export function toAlong({ marks, along }, km) {
   if (marks.length < 2) return Math.min(km, along.at(-1));
   if (km <= marks[0].km) return marks[0].at;
   const i = marks.findIndex((m) => m.km >= km);
@@ -56,10 +56,21 @@ function toAlong({ marks, along }, km) {
   return a.at + (b.at - a.at) * (km - a.km) / (b.km - a.km);
 }
 
+// The point a given distance along the drawn track, clamped to its ends.
+export function pointAt({ coords, along }, d) {
+  let lo = 0, hi = along.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (along[mid] <= d) lo = mid; else hi = mid;
+  }
+  const f = Math.min(1, Math.max(0, (d - along[lo]) / (along[hi] - along[lo] || 1)));
+  return [coords[lo][0] + (coords[hi][0] - coords[lo][0]) * f, coords[lo][1] + (coords[hi][1] - coords[lo][1]) * f];
+}
+
 // Splits the track at a timetable kilometre: where the train is, and the line on each side.
-export function splitTrack(track, km) {
-  const { coords, along } = track;
-  const d = toAlong(track, km);
+export const splitTrack = (track, km) => splitAlong(track, toAlong(track, km));
+
+export function splitAlong({ coords, along }, d) {
   let i = along.findIndex((x) => x >= d);
   if (i < 0) i = along.length - 1;
   if (i === 0) i = 1;

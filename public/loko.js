@@ -40,6 +40,7 @@ export function normaliseMap({ data, meta }) {
   return data.map((r, i) => ({
     number: String(r[0]),
     point: [num(r[4]), num(r[3])],
+    bearing: num(r[5]),
     delay: num(r[6]),
     reported: Boolean(r[8]),
     station: r[9],

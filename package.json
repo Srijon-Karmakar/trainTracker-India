@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
     "dev": "node --watch --env-file-if-exists=.env server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "train-types": "node scripts/named-trains.js"
   },
   "dependencies": {
     "@fontsource-variable/anek-latin": "^5.3.1",

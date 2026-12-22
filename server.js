@@ -18,6 +18,7 @@ const MOUNTS = [
   ['/vendor/font/', path.join(root, 'node_modules/@fontsource-variable/anek-latin')],
   ['/', path.join(root, 'public')],
 ];
+const PAGES = { '/': '/index.html', '/developer': '/developer.html', '/developer/': '/developer.html' };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 
 function json(res, status, body) {
@@ -47,7 +48,7 @@ async function handleApi(url, res) {
 
 async function handleStatic(url, res) {
   try {
-    const pathname = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
+    const pathname = decodeURIComponent(PAGES[url.pathname] ?? url.pathname);
     const [prefix, dir] = MOUNTS.find(([p]) => pathname.startsWith(p));
     const target = path.resolve(dir, pathname.slice(prefix.length));
     if (!target.startsWith(dir + path.sep)) throw new Error('outside mount');

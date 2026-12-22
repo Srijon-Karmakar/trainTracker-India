@@ -39,7 +39,7 @@ test('Loko train still works without a route', () => {
 
 test('Loko map rows', () => {
   const [t] = normaliseMap({ data: [['00113', 8, 2, 21.8169, 76.35436, 357.1, 1492, 1, 1, 'BRGJ', 522.2, 'KNW', 527.4, 0]], meta: { observedAtMs: [1797939413000] } });
-  assert.deepEqual(t, { number: '00113', point: [76.35436, 21.8169], delay: 1492, reported: true, station: 'BRGJ', speed: 0, seenAt: 1797939413000 });
+  assert.deepEqual(t, { number: '00113', point: [76.35436, 21.8169], bearing: 357.1, delay: 1492, reported: true, station: 'BRGJ', speed: 0, seenAt: 1797939413000 });
 });
 
 test('the run matching the clicked dot wins, then the newest running one', () => {

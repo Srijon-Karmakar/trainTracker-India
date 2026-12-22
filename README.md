@@ -19,6 +19,12 @@ Needs Node 22.9 or newer. No key is needed for the main data source.
 A followed train is carried forward between reports only when a speed is reported, for up to 10 minutes and never past the
 next halt.
 
+## Train categories
+
+`public/trainTypes.js` sorts trains by the first digit of their number, or by name when there is one. Loko's map has no names, so
+`public/namedTrains.js` lists the exceptions (Vande Bharat, Rajdhani and so on). To pick up newly launched trains, search once with
+a RailRadar key set so the server refreshes `.cache/directory.json` (weekly at most), then run `npm run train-types`.
+
 ## Before a public launch
 
 - Ask Loko to confirm they are happy with your use.
