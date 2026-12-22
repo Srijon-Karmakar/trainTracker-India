@@ -81,12 +81,43 @@ export function splitAlong({ coords, along }, d) {
   return { point, done: [...coords.slice(0, i), point], ahead: [point, ...coords.slice(i)] };
 }
 
-// Carries the last report forward at its reported speed: never past the next halt,
+const HOUR = 3_600_000;
+const ENDED = ['completed', 'cancelled', 'not-started'];
+
+// Runs a train on from its last report by the expected times at the stations ahead, waiting at halts.
+// Times that have already passed are replaced by a run at `cruise` km/h. Ends 20 minutes after the position was
+// last news: by then something else is going on.
+function byExpectedTimes({ position: p, updatedAt, since, heldFrom }, stops, ms) {
+  const reported = Date.parse(updatedAt);
+  const now = Math.min(ms, Math.max(reported, since ?? 0) + HOUR / 3);
+  let km = p.km, time = heldFrom ?? reported;
+  if (p.status === 'at-station') {
+    const leaves = Date.parse(stops.find((s) => s.code === p.code)?.dep);
+    time = Math.max(reported, leaves || reported + 120_000);
+  }
+  for (const s of stops) {
+    if (s.km === null || s.km <= p.km + 0.05) continue;
+    if (now <= time) return km;
+    const far = s.km - km;
+    const due = (Date.parse(s.arr ?? s.dep) - time) / HOUR;
+    const hours = due > 0 ? Math.min(far / (p.cruise * 0.4), Math.max(far / 160, due)) : far / p.cruise;
+    const arrives = time + hours * HOUR;
+    if (now < arrives) return km + far * (now - time) / (arrives - time);
+    km = s.km;
+    time = s.halt ? Math.max(arrives + 60_000, Date.parse(s.dep) || 0) : arrives;
+  }
+  return km;
+}
+
+// Where a train should be by now. Uses expected times when there are any (`cruise` is set by the app);
+// otherwise carries the last report forward at its reported speed: never past the next halt,
 // and never for more than 10 minutes, counted afresh from when we first saw the report (`since`) so that an
 // already old report still moves. `pace` stands in when no speed is reported.
 export function estimateKm(train, ms) {
   const { position: p, nextHalt, updatedAt } = train;
   if (!p || p.km === null) return null;
+  if (ENDED.includes(train.status)) return p.km;
+  if (train.isLive && updatedAt && p.cruise && train.stops?.some((s) => s.km > p.km + 0.05 && (s.arr || s.dep))) return byExpectedTimes(train, train.stops, ms);
   const speed = p.pace ?? p.speed;
   if (!train.isLive || !speed || p.status === 'at-station' || !updatedAt) return p.km;
   const upTo10 = (from, to) => Math.min(10 / 60, Math.max(0, (to - from) / 3_600_000));

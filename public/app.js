@@ -264,8 +264,8 @@ let along = null; // where the 3D train is drawn, km along the track
 let frameId = 0, lastFrame = 0, lastLine = 0;
 let riding = false, cameraReady = false;
 
-const target = () => {
-  const km = train && track ? estimateKm(train, Date.now()) : null;
+const target = (ms = Date.now()) => {
+  const km = train && track ? estimateKm(train, ms) : null;
   return km === null ? null : toAlong(track, km);
 };
 const kmPerPixel = () => 40_075 * Math.cos(map.getCenter().lat * Math.PI / 180) / (512 * 2 ** map.getZoom());
@@ -273,14 +273,18 @@ const animate = () => { frameId ||= requestAnimationFrame(frame); };
 
 function frame(time) {
   frameId = 0;
-  const goal = target();
+  const now = Date.now();
+  const goal = target(now);
   if (goal === null || document.hidden) return;
+  const rate = target(now + 1000) - goal; // km a second
   const dt = Math.min(0.1, (time - lastFrame) / 1000);
   lastFrame = time;
   along ??= Math.max(0, goal - 140 * kmPerPixel());
   const gap = goal - along;
-  const settled = reduceMotion || Math.abs(gap) < 0.002;
-  along = settled ? goal : along + gap * (1 - Math.exp(-dt / 0.7));
+  // Drawn a little ahead of a new report: ease off until it catches up. Trains don't jump backwards.
+  const early = !reduceMotion && gap < 0 && gap > -5;
+  const settled = reduceMotion || early || Math.abs(gap) < 0.002;
+  along = early ? along + rate * 0.35 * dt : settled ? goal : along + gap * (1 - Math.exp(-dt / 0.7));
   trains3d.followed = { track, along, type: trainType(train.number, train.name) };
   pin.setLngLat(pointAt(track, along)).addTo(map);
   pin.getElement().hidden = map.getZoom() > 13; // the 3D train is plain to see by then
@@ -293,7 +297,7 @@ function frame(time) {
   map.triggerRepaint();
   // Real motion only shows close up; further out the 2-second redraw is enough.
   if (!settled || riding) animate();
-  else if (map.getZoom() >= OTHERS_ZOOM && train.position?.pace && !reduceMotion) setTimeout(animate, 40); // slow enough to spare the battery
+  else if (map.getZoom() >= OTHERS_ZOOM && rate > 0 && !reduceMotion) setTimeout(animate, 40); // slow enough to spare the battery
 }
 
 function drawLine() {
@@ -389,9 +393,13 @@ function typeFilter() {
 }
 
 // Loko gives speeds only on the all-trains map.
-const reportedSpeed = (number) => snapshot?.trains.find((t) => t.number === number && t.point && (!station || t.station === station))?.speed ?? null;
+const reportedSpeed = (number) => {
+  const runs = snapshot?.trains.filter((t) => t.number === number && t.point) ?? [];
+  return (runs.find((t) => t.station === station) ?? (runs.length === 1 ? runs[0] : null))?.speed ?? null;
+};
 
 function setPace(t) {
+  if (t.position) t.position.cruise = paceOf(trainType(t.number, t.name), t.position.speed, true);
   if (t.position) t.position.pace = paceOf(trainType(t.number, t.name), t.position.speed, t.position.status === 'departed' && t.status !== 'completed' && t.status !== 'cancelled');
 }
 
@@ -435,11 +443,16 @@ async function loadTrain({ fit = false } = {}) {
   if (!number || document.hidden) return;
   let wait = 60_000;
   try {
-    const data = await either(() => loko.fetchTrain(number, station, reportedSpeed(number)), `/api/trains/${encodeURIComponent(number)}`);
+    const data = await either(() => loko.fetchTrain(number, station, reportedSpeed(number), train?.runDate), `/api/trains/${encodeURIComponent(number)}`);
     if (number !== wanted) return;
     if (data.position) data.position.speed ??= reportedSpeed(number); // the map may have arrived meanwhile
     setPace(data);
-    data.since = train && train.updatedAt === data.updatedAt ? train.since : Date.now();
+    data.runDate ??= train?.runDate;
+    station = data.position?.code ?? station; // follow this run, not the spot where it was clicked
+    // A newer report of the same spot is no news: run on from when the train was first seen there.
+    const same = train?.position && data.position?.km != null && Math.abs(train.position.km - data.position.km) < 0.05 && train.position.status === data.position.status;
+    data.since = same ? train.since : Date.now();
+    data.heldFrom = same ? train.heldFrom : Date.parse(data.updatedAt) || Date.now();
     const first = !train;
     train = data;
     wait = Math.max(5_000, data.fetchedAt + data.refreshMs - Date.now() + 500);
@@ -454,7 +467,7 @@ async function loadTrain({ fit = false } = {}) {
   } catch (e) {
     if (number !== wanted) return;
     if (!train) renderMessage(number, e.message);
-    if (e.status === 404 || e.status === 400) return;
+    if (!train && (e.status === 404 || e.status === 400)) return; // no such train; one already followed is retried
   }
   clearTimeout(trainTimer);
   trainTimer = setTimeout(loadTrain, wait);

@@ -64,16 +64,17 @@ export function pickRun(runs, station) {
     ?? dated.find((r) => r.date <= today) ?? dated.at(-1))?.date ?? today;
 }
 
-export async function fetchTrain(number, station, speed) {
+// `date` pins the run being followed once it is known.
+export async function fetchTrain(number, station, speed, date = null) {
   const n = encodeURIComponent(number);
   const [runs, route] = await Promise.all([
-    call(`live/train/${n}`, null, 600_000).catch(() => null),
+    date ? null : call(`live/train/${n}`, null, 600_000).catch(() => null),
     call(`train/${n}/route`, null, 86_400_000).catch(() => null),
   ]);
-  const date = pickRun(runs?.value.runs, station);
+  date ??= pickRun(runs?.value.runs, station);
   const { value, at } = await call('train/live/status', { train_number: number, date }, TRAIN_REFRESH - 1000);
   if (!value?.days_schedule?.length) throw new Error('Loko has no report for this train');
-  return { ...normaliseTrain(number, value, route?.value, speed), fetchedAt: at, refreshMs: TRAIN_REFRESH, provider: 'Loko' };
+  return { ...normaliseTrain(number, value, route?.value, speed), runDate: date, fetchedAt: at, refreshMs: TRAIN_REFRESH, provider: 'Loko' };
 }
 
 const STATUS = { not_started: 'not-started', end: 'completed' };
