@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Train tracker – Indian Railways on a map</title>
+  <meta name="description" content="Follow Indian Railways trains on a map.">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/vendor/font/index.css">
+  <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/vendor/maplibre/maplibre-gl.js" defer></script>
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <main id="map" aria-label="Map of trains"></main>
+  <aside id="panel" aria-label="Train details">
+    <form id="search" role="search" autocomplete="off">
+      <label for="q">Find a train</label>
+      <input id="q" type="search" placeholder="Number or name, e.g. 12952" maxlength="100" enterkeyhint="search">
+      <ul id="results" hidden></ul>
+    </form>
+    <p id="demo" hidden><strong>Demo data.</strong> These trains are simulated. Loko couldn’t be reached and no RailRadar key is set.</p>
+    <section id="overview"><div id="summary" role="status">Loading trains…</div></section>
+    <section id="train" hidden></section>
+    <footer id="foot">Not affiliated with Indian Railways. Check official sources before you travel.</footer>
+  </aside>
+</body>
+</html>
