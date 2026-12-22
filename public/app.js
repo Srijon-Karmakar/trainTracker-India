@@ -2,6 +2,8 @@ import * as loko from './loko.js';
 import { buildTrack, estimateKm, pointAt, scheduledPoint, splitAlong, toAlong } from './geo.js';
 import { Basemap } from './basemap.js';
 import { addTrainIcons, trainIcon } from './trainIcon.js';
+import { icon } from './icons.js';
+import { Sheet, wide } from './sheet.js';
 import { bearingOf, OTHERS_ZOOM, Trains3D } from './train3d.js';
 import { TYPES, trainType, typeName } from './trainTypes.js';
 
@@ -24,6 +26,8 @@ function el(tag, className, ...children) {
   node.append(...children.filter((c) => c !== null && c !== undefined));
   return node;
 }
+
+for (const node of document.querySelectorAll('[data-icon]')) node.append(icon(node.dataset.icon));
 
 // Loko first, called from this browser; our own server (RailRadar) if it fails.
 async function either(primary, url) {
@@ -60,14 +64,26 @@ const map = new maplibregl.Map({
   container: 'map',
   bounds: INDIA,
   maxPitch: 70,
+  pixelRatio: Math.min(devicePixelRatio, 2), // sharper than this only costs a phone battery
   canvasContextAttributes: { antialias: true },
   fitBoundsOptions: { padding: 20 },
-  attributionControl: { customAttribution: 'Train data: <a href="https://loko.devh.in">Loko</a>, <a href="https://railradar.in">RailRadar</a>' },
+  attributionControl: { compact: true, customAttribution: 'Train data: <a href="https://loko.devh.in">Loko</a>, <a href="https://railradar.in">RailRadar</a>' },
 });
 const basemap = new Basemap();
 basemap.load(map);
-map.addControl(basemap, 'top-left');
-map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+map.addControl(basemap, 'top-right');
+// Credits start open, then fold into their button so they don't cover a phone's map.
+setTimeout(() => $('map').querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'), 6000);
+
+// The part of the map hidden behind the search bar, sheet or side card.
+const covered = () => (wide.matches ? { top: 0, right: 0, bottom: 0, left: $('panel').getBoundingClientRect().right } : { top: 76, right: 0, bottom: sheet.covered, left: 0 });
+const sheet = new Sheet({ panel: $('panel'), handle: $('handle'), content: $('content'),
+  onChange: () => { if (!riding) map.easeTo({ padding: covered(), duration: reduceMotion ? 0 : 280 }); } });
+function fit(bounds, options) {
+  map.setPadding(covered());
+  map.fitBounds(bounds, { bearing: 0, animate: !reduceMotion, ...options });
+}
+fit(INDIA, { padding: 16, animate: false });
 const pin = new maplibregl.Marker({ element: el('div', 'pin'), offset: [0, -34] });
 const trains3d = new Trains3D();
 const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 14 });
@@ -112,7 +128,17 @@ const ready = new Promise((resolve) => map.once('load', resolve)).then(async () 
     popup.setLngLat(f.geometry.coordinates).setText(f.properties.label).addTo(map);
   });
   map.on('mouseleave', trainLayers, () => { map.getCanvas().style.cursor = ''; popup.remove(); });
-  map.on('click', trainLayers, ({ features: [f] }) => { popup.remove(); select(f.properties.number, f.properties.station); });
+  // A fingertip is bigger than a dot: take the closest train within reach.
+  map.on('click', ({ point: { x, y } }) => {
+    const reach = matchMedia('(pointer: coarse)').matches ? 22 : 6;
+    const away = (f) => {
+      const p = map.project(f.geometry.coordinates);
+      const lift = map.getZoom() >= OTHERS_ZOOM ? 33 : 0; // the badge floats above the 3D model
+      return Math.min(Math.hypot(p.x - x, p.y - y), Math.hypot(p.x - x, p.y - lift - y));
+    };
+    const [f] = map.queryRenderedFeatures([[x - reach, y - reach], [x + reach, y + reach]], { layers: trainLayers }).sort((a, b) => away(a) - away(b));
+    if (f) { popup.remove(); select(f.properties.number, f.properties.station); }
+  });
 });
 
 const setData = (id, data) => map.getSource(id).setData(data);
@@ -173,11 +199,12 @@ function frame(time) {
   if (riding && cameraReady) {
     const { center, bearing } = rideCamera();
     const turn = ((bearing - map.getBearing() + 540) % 360) - 180;
-    map.jumpTo({ center, bearing: map.getBearing() + turn * (1 - Math.exp(-dt / 1.5)) });
+    map.jumpTo({ center, padding: covered(), bearing: map.getBearing() + turn * (1 - Math.exp(-dt / 1.5)) });
   }
   map.triggerRepaint();
   // Real motion only shows close up; further out the 2-second redraw is enough.
-  if (!settled || riding || (map.getZoom() >= OTHERS_ZOOM && train.position?.speed && !reduceMotion)) animate();
+  if (!settled || riding) animate();
+  else if (map.getZoom() >= OTHERS_ZOOM && train.position?.speed && !reduceMotion) setTimeout(animate, 40); // slow enough to spare the battery
 }
 
 function drawLine() {
@@ -197,20 +224,21 @@ function setRiding(on) {
   riding = on;
   cameraReady = false;
   const button = $('ride');
-  if (button) button.textContent = rideText();
+  if (button) button.replaceChildren(...rideLabel());
   if (!on) return;
   along = target() ?? along;
+  sheet.set('peek', { quiet: true });
   map.once('moveend', () => { cameraReady = riding; animate(); });
-  map.flyTo({ ...rideCamera(), zoom: 15.8, pitch: 62, duration: reduceMotion ? 0 : 3500, essential: true });
+  map.flyTo({ ...rideCamera(), padding: covered(), zoom: 15.8, pitch: 62, duration: reduceMotion ? 0 : 3500, essential: true });
 }
-const rideText = () => (riding ? 'Show the whole route' : 'Ride along in 3D');
+const rideLabel = () => (riding ? [icon('route'), 'Show the whole route'] : [icon('ride'), 'Ride along in 3D']);
 
 function fitRoute() {
   const box = track.coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(track.coords[0], track.coords[0]));
-  map.fitBounds(box, { padding: 50, maxZoom: 11, pitch: 35, bearing: 0, animate: !reduceMotion });
+  fit(box, { padding: wide.matches ? 50 : 28, maxZoom: 11, pitch: 35 });
 }
 // Any touch of the map hands the camera back.
-for (const event of ['pointerdown', 'wheel', 'keydown']) $('map').addEventListener(event, () => setRiding(false), { capture: true, passive: true });
+for (const event of ['pointerdown', 'wheel', 'keydown']) $('map').addEventListener(event, (e) => { if (!e.target.closest?.('[data-keeps-ride]')) setRiding(false); }, { capture: true, passive: true });
 
 function drawFollowed() {
   if (!train) return;
@@ -240,22 +268,24 @@ function renderSummary() {
   const count = (state) => snapshot.trains.filter((t) => dotState(t) === state).length.toLocaleString('en-IN');
   const live = snapshot.provider === 'Loko';
   $('summary').replaceChildren(
-    live ? `${snapshot.trains.length.toLocaleString('en-IN')} trains on the map. Select one to follow it.`
-      : `${count('guess')} trains on the map, placed by timetable. Select one to see its reported position and delay.`,
+    el('h1', '', `${snapshot.trains.length.toLocaleString('en-IN')} trains on the map`),
+    el('p', '', live ? 'Tap one to follow it.' : 'Placed by timetable. Tap one for its reported position.'),
     typeFilter(),
-    live ? el('p', 'key-note', `${count('ok')} are within 15 minutes of schedule. ${count('late')} are later than that and carry a yellow clock. ${count('guess')} have an estimated position and look faded.`) : '');
+    live ? el('p', 'card key-note', icon('info'), el('span', '', `${count('ok')} are within 15 minutes of schedule. ${count('late')} are later than that and carry a yellow clock. ${count('guess')} have an estimated position and look faded.`)) : '');
 }
 
 function typeFilter() {
   const totals = {};
   for (const t of snapshot.trains) totals[typeOf(t)] = (totals[typeOf(t)] ?? 0) + 1;
-  const list = el('fieldset', 'types', el('legend', '', 'Show on the map'));
+  const list = el('fieldset', 'types', el('legend', 'sr', 'Show on the map'));
   for (const [type, { label }] of Object.entries(TYPES)) {
+    const name = el('span', '', typeName(type));
+    name.title = label;
     const box = el('input');
     box.type = 'checkbox';
     box.checked = !hiddenTypes.has(type);
     box.onchange = () => { if (box.checked) hiddenTypes.delete(type); else hiddenTypes.add(type); ready.then(drawTrains); };
-    list.append(el('label', '', box, trainIcon(type, 'key-icon'), el('span', '', label), el('b', '', (totals[type] ?? 0).toLocaleString('en-IN'))));
+    list.append(el('label', '', box, trainIcon(type, 'key-icon'), name, el('b', '', (totals[type] ?? 0).toLocaleString('en-IN'))));
   }
   return list;
 }
@@ -274,7 +304,7 @@ async function loadMap() {
     showInfo(snapshot);
     if (train?.position && train.position.speed === null) { // opened from a link before the map arrived
       train.position.speed = reportedSpeed(train.number);
-      $('meta').textContent = metaText(train);
+      renderTrain(false);
     }
     await ready;
     drawTrains();
@@ -326,14 +356,16 @@ function showInfo({ demo, quota, provider }) {
 
 /* ---------- panel ---------- */
 function board(number, name, subtitle) {
-  const close = el('button', 'close', 'Close');
+  const close = el('button', 'close', icon('close'));
+  close.setAttribute('aria-label', 'Close');
   close.type = 'button';
   close.onclick = () => select(null);
-  return el('header', 'board', el('div', 'top', el('span', 'num', name ? `${number}, ${typeName(trainType(number, name))}` : number), close), el('h1', '', name ?? 'Train'), subtitle ? el('p', '', subtitle) : null);
+  const type = trainType(number, name);
+  return el('header', 'card board', el('div', 'top', trainIcon(type, 'key-icon'), el('span', 'num', name ? `${number}, ${typeName(type)}` : number), close), el('h1', '', name ?? 'Train'), subtitle ? el('p', '', subtitle) : null);
 }
 
 function renderMessage(number, message) {
-  $('train').replaceChildren(board(number, null), el('p', 'now', message));
+  $('train').replaceChildren(board(number, null), el('p', 'card now', message));
 }
 
 function whereText(t) {
@@ -349,24 +381,28 @@ function whereText(t) {
 function metaText(t) {
   const source = !t.isLive ? 'From the timetable, no live report'
     : t.updatedAt ? `Reported ${ago(Date.parse(t.updatedAt))}` : 'Live report';
-  const speed = t.isLive && t.position?.speed ? `, ${Math.round(t.position.speed)} km/h` : '';
-  return `${source}${speed}${t.stale ? '. Couldn’t refresh, showing the last answer' : ''}`;
+  return `${source}${t.stale ? '. Couldn’t refresh, showing the last answer' : ''}`;
 }
 
 function renderTrain(scroll) {
   const t = train;
   pin.getElement().replaceChildren(trainIcon(trainType(t.number, t.name), ''));
   const route = t.source && t.destination ? `${t.source} to ${t.destination}` : null;
-  const parts = [board(t.number, t.name, route)];
-  if (t.exceptions.length) parts.push(el('p', 'notice', t.exceptions.join(' ')));
+  const named = t.source && t.destination && [t.source, t.destination].every((end) => t.name.includes(end.split(' ')[0]));
+  const top = board(t.number, t.name, named ? null : route); // don't say the route twice
+  const parts = [top];
+  if (t.exceptions.length) parts.push(el('p', 'card notice', icon('alert'), el('span', '', t.exceptions.join(' '))));
 
-  const now = el('div', 'now', el('p', 'where', whereText(t)));
-  if (t.delay !== null && t.isLive) now.append(el('p', `delay ${t.delay > 0 ? 'late' : 'ontime'}`, delayText(t.delay).replace(/^o/, 'O')));
+  const now = el('div', 'card now', el('p', 'where', whereText(t)));
+  const facts = el('div', 'facts');
+  if (t.delay !== null && t.isLive) facts.append(el('p', t.delay > 0 ? 'late' : 'ontime', icon('clock'), delayText(t.delay).replace(/^o/, 'O')));
+  if (t.isLive && t.position?.speed) facts.append(el('p', '', icon('gauge'), `${Math.round(t.position.speed)} km/h`));
+  if (facts.childElementCount) top.append(facts);
   const meta = el('p', 'meta', metaText(t));
   meta.id = 'meta';
   now.append(meta);
   if (t.position?.km != null && (t.line || t.stops.some((s) => s.lat !== null))) {
-    const ride = el('button', 'ride', rideText());
+    const ride = el('button', 'ride', ...rideLabel());
     ride.id = 'ride';
     ride.type = 'button';
     ride.onclick = () => { if (!track) return; if (riding) { setRiding(false); fitRoute(); } else setRiding(true); };
@@ -378,7 +414,7 @@ function renderTrain(scroll) {
   const halts = t.stops.filter((s) => s.halt);
   const isPast = (s) => (km != null && s.km !== null ? s.km <= km + 0.05 : s.status === 'departed');
   const hereIndex = t.position ? halts.findLastIndex(isPast) : -1;
-  const list = el('ol', 'stops');
+  const list = el('ol', 'card stops');
   halts.forEach((s, i) => {
     const sched = hhmm(s.schedArr ?? s.schedDep);
     const real = hhmm(s.schedArr ? s.arr : s.dep);
@@ -391,7 +427,7 @@ function renderTrain(scroll) {
   });
   parts.push(list);
   $('train').replaceChildren(...parts);
-  if (scroll) $('panel').scrollTop = 0;
+  if (scroll) $('content').scrollTop = 0;
 }
 
 /* ---------- selection, kept in the URL so a train can be shared ---------- */
@@ -413,6 +449,8 @@ async function applyHash() {
   document.title = number ? `${number} – Train tracker` : 'Train tracker – Indian Railways on a map';
   if (number) renderMessage(number, 'Finding this train…');
   setRiding(false);
+  sheet.set(number ? 'half' : 'peek');
+  $('content').scrollTop = 0;
   train = null; track = null; along = null;
   trains3d.followed = null;
   loadTrain({ fit: true });
@@ -420,14 +458,14 @@ async function applyHash() {
   if (number !== wanted) return;
   if (!train) clearFollowed();
   drawTrains();
-  if (!number) map.fitBounds(INDIA, { padding: 20, pitch: 0, bearing: 0, animate: !reduceMotion });
+  if (!number) fit(INDIA, { padding: 16, pitch: 0 });
 }
 
 /* ---------- search ---------- */
 let searchId = 0;
 let debounce;
 function hideResults() { searchId++; clearTimeout(debounce); $('results').hidden = true; }
-function choose(number) { $('q').value = ''; hideResults(); select(number); }
+function choose(number) { $('q').value = ''; $('clear').hidden = true; $('q').blur(); hideResults(); select(number); }
 
 async function runSearch() {
   const q = $('q').value.trim();
@@ -446,7 +484,8 @@ async function runSearch() {
   return rows;
 }
 
-$('q').addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(runSearch, 300); });
+$('clear').addEventListener('click', () => { $('q').value = ''; $('clear').hidden = true; hideResults(); $('q').focus(); });
+$('q').addEventListener('input', () => { $('clear').hidden = !$('q').value; clearTimeout(debounce); debounce = setTimeout(runSearch, 300); });
 $('search').addEventListener('submit', async (e) => {
   e.preventDefault();
   clearTimeout(debounce);
@@ -465,8 +504,8 @@ $('search').addEventListener('keydown', (e) => {
 document.addEventListener('click', (e) => { if (!$('search').contains(e.target)) hideResults(); });
 
 /* ---------- start ---------- */
-addEventListener('popstate', applyHash);
-addEventListener('hashchange', applyHash);
+// Back, forward or an edited link: forget which run was tapped before.
+for (const event of ['popstate', 'hashchange']) addEventListener(event, () => { station = null; applyHash(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadMap(); loadTrain(); } });
 ready.then(() => setInterval(() => {
   if (document.hidden) return;

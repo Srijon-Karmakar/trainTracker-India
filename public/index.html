@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Train tracker – Indian Railways on a map</title>
+  <meta name="theme-color" content="#ffd21f">
   <meta name="description" content="Follow Indian Railways trains on a map.">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/vendor/font/index.css">
@@ -14,17 +15,20 @@
 </head>
 <body>
   <main id="map" aria-label="Map of trains"></main>
+  <form id="search" role="search" autocomplete="off">
+    <label for="q"><span data-icon="search"></span><span class="sr">Find a train</span></label>
+    <input id="q" type="search" placeholder="Train number or name" maxlength="100" enterkeyhint="search">
+    <button id="clear" type="button" aria-label="Clear search" data-icon="close" hidden></button>
+    <ul id="results" hidden></ul>
+  </form>
   <aside id="panel" aria-label="Train details">
-    <form id="search" role="search" autocomplete="off">
-      <label for="q">Find a train</label>
-      <input id="q" type="search" placeholder="Number or name, e.g. 12952" maxlength="100" enterkeyhint="search">
-      <ul id="results" hidden></ul>
-    </form>
+    <button id="handle" type="button" aria-controls="content"></button>
+    <div id="content">
     <p id="demo" hidden><strong>Demo data.</strong> These trains are simulated. Loko couldn’t be reached and no RailRadar key is set.</p>
     <section id="overview"><div id="summary" role="status">Loading trains…</div></section>
     <section id="train" hidden></section>
     <footer id="foot">Not affiliated with Indian Railways. Check official sources before you travel.</footer>
-    <p id="credit"><a href="/developer">About the developer</a></p>
+    </div>
   </aside>
 </body>
 </html>

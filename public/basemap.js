@@ -1,4 +1,6 @@
 // Satellite imagery under the street map's own place names and borders, with a switch between the two.
+import { icon } from './icons.js';
+
 const STYLE = 'https://tiles.openfreemap.org/styles/positron';
 const IMAGERY = {
   type: 'raster',
@@ -56,25 +58,37 @@ export class Basemap {
     }
   }
 
-  // MapLibre control interface.
-  onAdd() {
+  // MapLibre control interface: map style, tilt reset and zoom.
+  onAdd(map) {
     this.element = document.createElement('div');
-    this.element.className = 'maplibregl-ctrl basemap';
-    this.element.setAttribute('role', 'group');
-    this.element.setAttribute('aria-label', 'Map style');
-    const buttons = [['Satellite', true], ['Map', false]].map(([text, satellite]) => {
+    this.element.className = 'maplibregl-ctrl controls';
+    const add = (name, label, act) => {
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = text;
-      button.setAttribute('aria-pressed', String(satellite === this.#satellite));
-      button.onclick = () => {
-        if (!this.map.getLayer('satellite')) return; // style still loading
-        this.show(satellite);
-        for (const b of buttons) b.setAttribute('aria-pressed', String(b === button));
-      };
+      button.setAttribute('aria-label', label);
+      button.title = label;
+      button.append(icon(name));
+      button.onclick = () => act(button);
+      this.element.append(button);
       return button;
+    };
+    const style = add('map', 'Switch to street map', (button) => {
+      if (!map.getLayer('satellite')) return; // style still loading
+      this.show(!this.#satellite);
+      button.replaceChildren(icon(this.#satellite ? 'map' : 'satellite'));
+      button.title = this.#satellite ? 'Switch to street map' : 'Switch to satellite';
+      button.setAttribute('aria-label', button.title);
     });
-    this.element.append(...buttons);
+    style.dataset.keepsRide = '';
+    const compass = add('compass', 'Face north, look straight down', () => map.easeTo({ bearing: 0, pitch: 0 }));
+    const turn = () => {
+      compass.hidden = Math.abs(map.getBearing()) < 1 && map.getPitch() < 1;
+      compass.firstChild.style.transform = `rotate(${-map.getBearing()}deg)`;
+    };
+    map.on('move', turn);
+    turn();
+    add('plus', 'Zoom in', () => map.zoomIn()).className = 'zoom';
+    add('minus', 'Zoom out', () => map.zoomOut()).className = 'zoom';
     return this.element;
   }
 
