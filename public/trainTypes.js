@@ -3,14 +3,16 @@
 // number is known (Loko's all-trains map has no names).
 import { NAMED } from './namedTrains.js';
 
+// pace: a cautious typical speed in km/h, for trains that are under way with no speed reported.
 export const TYPES = {
-  vande: { label: 'Vande Bharat', colour: '#f26a00' },
-  premium: { label: 'Rajdhani, Shatabdi, Duronto, Tejas', short: 'Premium', colour: '#c4122f' },
-  express: { label: 'Express and mail', short: 'Express', colour: '#1f5fd0' },
-  passenger: { label: 'Passenger, MEMU, DEMU', short: 'Passenger', colour: '#14803c' },
-  local: { label: 'Local and suburban', short: 'Local', colour: '#8a35c4' },
-  special: { label: 'Special', colour: '#0b7f8c' },
+  vande: { label: 'Vande Bharat', colour: '#f26a00', pace: 80 },
+  premium: { label: 'Rajdhani, Shatabdi, Duronto, Tejas', short: 'Premium', colour: '#c4122f', pace: 75 },
+  express: { label: 'Express and mail', short: 'Express', colour: '#1f5fd0', pace: 55 },
+  passenger: { label: 'Passenger, MEMU, DEMU', short: 'Passenger', colour: '#14803c', pace: 40 },
+  local: { label: 'Local and suburban', short: 'Local', colour: '#8a35c4', pace: 35 },
+  special: { label: 'Special', colour: '#0b7f8c', pace: 45 },
 };
+export const paceOf = (type, speed, underWay) => (speed > 0 ? speed : underWay ? TYPES[type].pace : 0);
 export const typeName = (type) => TYPES[type].short ?? TYPES[type].label;
 
 const listed = new Map(Object.entries(NAMED).flatMap(([type, numbers]) => numbers.split(' ').filter(Boolean).map((n) => [n, type])));

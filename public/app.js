@@ -3,9 +3,10 @@ import { buildTrack, estimateKm, pointAt, scheduledPoint, splitAlong, toAlong } 
 import { Basemap } from './basemap.js';
 import { addTrainIcons, trainIcon } from './trainIcon.js';
 import { icon } from './icons.js';
+import { railsInView } from './rails.js';
 import { Sheet, wide } from './sheet.js';
 import { bearingOf, OTHERS_ZOOM, Trains3D } from './train3d.js';
-import { TYPES, trainType, typeName } from './trainTypes.js';
+import { paceOf, TYPES, trainType, typeName } from './trainTypes.js';
 
 const $ = (id) => document.getElementById(id);
 const INDIA = [[68, 6.5], [97.5, 36]];
@@ -109,7 +110,7 @@ const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, of
 
 const ready = new Promise((resolve) => map.once('load', resolve)).then(async () => {
   await addTrainIcons(map);
-  for (const id of ['done', 'ahead', 'stops', 'trains']) map.addSource(id, { type: 'geojson', data: EMPTY });
+  for (const id of ['done', 'ahead', 'stops', 'trains', 'near']) map.addSource(id, { type: 'geojson', data: EMPTY });
   const round = { 'line-cap': 'round', 'line-join': 'round' };
   for (const id of ['ahead', 'done']) {
     map.addLayer({ id: `${id}-edge`, type: 'line', source: id, layout: round, paint: { 'line-color': '#fff', 'line-width': 8 } });
@@ -124,24 +125,28 @@ const ready = new Promise((resolve) => map.once('load', resolve)).then(async () 
   } });
   map.addLayer(trains3d);
   // Keeps the 3D models clickable.
-  map.addLayer({ id: 'train-hits', type: 'circle', source: 'trains', minzoom: OTHERS_ZOOM, paint: { 'circle-radius': 22, 'circle-opacity': 0 } });
-  map.addLayer({ id: 'trains', type: 'symbol', source: 'trains', layout: {
+  map.addLayer({ id: 'train-hits', type: 'circle', source: 'near', minzoom: OTHERS_ZOOM, paint: { 'circle-radius': 22, 'circle-opacity': 0 } });
+  // Zoomed out, icons come from all trains; close up, from the few in view, which are redrawn as they run.
+  const badge = (offset) => ({
     'icon-image': ['concat', 'train-', ['get', 'type'], ['case', ['==', ['get', 'state'], 'late'], '-late', '']],
-    'icon-offset': ['step', ['zoom'], ['literal', [0, 0]], OTHERS_ZOOM, ['literal', [0, -30]]], // above the 3D model
+    'icon-offset': offset,
     'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0.6, 8, 0.8, 12, 1.1],
     'icon-overlap': ['step', ['zoom'], 'never', 6, 'always'], 'icon-padding': 5,
-  }, paint: { 'icon-opacity': ['match', ['get', 'state'], 'guess', 0.7, 1] } });
+  });
+  const faded = { 'icon-opacity': ['match', ['get', 'state'], 'guess', 0.7, 1] };
+  map.addLayer({ id: 'trains', type: 'symbol', source: 'trains', maxzoom: OTHERS_ZOOM, layout: badge([0, 0]), paint: faded });
+  map.addLayer({ id: 'trains-near', type: 'symbol', source: 'near', minzoom: OTHERS_ZOOM, layout: badge([0, -30]), paint: faded }); // above the 3D model
   map.addLayer({ id: 'stops', type: 'circle', source: 'stops', paint: {
     'circle-radius': 4.5, 'circle-color': '#fff', 'circle-stroke-color': '#1f5fbf', 'circle-stroke-width': 2.5,
   } });
   map.addLayer({ id: 'stop-names', type: 'symbol', source: 'stops', minzoom: 5.5,
     layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-offset': [0, 1], 'text-anchor': 'top' },
     paint: { 'text-color': '#17191c', 'text-halo-color': '#fff', 'text-halo-width': 2 } });
-  map.addLayer({ id: 'train-numbers', type: 'symbol', source: 'trains', minzoom: 8,
+  for (const [id, source, range] of [['train-numbers', 'trains', { minzoom: 8, maxzoom: OTHERS_ZOOM }], ['near-numbers', 'near', { minzoom: OTHERS_ZOOM }]]) map.addLayer({ id, type: 'symbol', source, ...range,
     layout: { 'text-field': ['get', 'number'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-offset': [0, 1.4], 'text-anchor': 'top' },
     paint: { 'text-color': '#17191c', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
 
-  const trainLayers = ['trains', 'train-dots', 'train-hits'];
+  const trainLayers = ['trains', 'trains-near', 'train-dots', 'train-hits'];
   map.on('mousemove', trainLayers, ({ features: [f] }) => {
     map.getCanvas().style.cursor = 'pointer';
     popup.setLngLat(f.geometry.coordinates).setText(f.properties.label).addTo(map);
@@ -174,7 +179,8 @@ const typeOf = (t) => (t.type ??= trainType(t.number, t.name));
 function dotLabel(t) {
   if (!t.point) return `${t.number} ${t.name}, timetable position`;
   if (!t.reported) return `${t.number}, estimated position`;
-  return [t.number, t.delay === null ? null : delayText(t.delay), t.seenAt ? `reported ${ago(t.seenAt)}` : null].filter(Boolean).join(', ');
+  const report = !t.seenAt ? null : pace(t) ? `position now estimated from a report ${ago(t.seenAt)}` : `reported ${ago(t.seenAt)}`;
+  return [t.number, t.delay === null ? null : delayText(t.delay), report].filter(Boolean).join(', ');
 }
 
 function drawTrains() {
@@ -182,11 +188,74 @@ function drawTrains() {
   const now = Date.now();
   const shown = snapshot.trains
     .filter((t) => t.number !== wanted && !hiddenTypes.has(typeOf(t)))
-    .map((t) => ({ t, at: t.point ?? scheduledPoint(t, now) }));
-  setData('trains', { type: 'FeatureCollection', features: shown
-    .map(({ t, at }) => point(at, { number: t.number, station: t.station ?? '', state: dotState(t), type: typeOf(t), label: `${dotLabel(t)} (${typeName(typeOf(t))})` })) });
-  trains3d.others = shown.map(({ t, at }) => ({ point: at, type: typeOf(t), bearing: t.point ? t.bearing : headingBetween(t.from, t.to) }));
+    .map((t) => ({ t, at: t.point ? straightOn(t, moved(t, now)) : scheduledPoint(t, now) }));
+  setData('trains', { type: 'FeatureCollection', features: shown.map(({ t, at }) => trainFeature(t, at)) });
+  pickNear();
 }
+
+const trainFeature = (t, at) => point(at, { number: t.number, station: t.station ?? '', state: dotState(t), type: typeOf(t), label: `${dotLabel(t)} (${typeName(typeOf(t))})` });
+
+/* ---------- running trains: every train in view keeps moving between reports ---------- */
+const RUN = 10 / 60; // hours a train may run on after a report
+const pace = (t) => (t.bearing === null ? 0 : paceOf(typeOf(t), t.speed, t.departed));
+const upToRun = (from, to) => Math.min(RUN, Math.max(0, (to - from) / 3_600_000));
+// Km covered since the report, so a train is drawn where it should be now. Never past the next station: which way
+// it goes from there isn't known. Time before and after we first saw the report count separately, as in estimateKm.
+const moved = (t, now) => Math.min(pace(t) * (upToRun(t.seenAt ?? t.since, t.since) + upToRun(t.since, now)), t.toNext ?? Infinity);
+function straightOn(t, km) {
+  if (!km) return t.point;
+  const rad = Math.PI / 180;
+  return [t.point[0] + km * Math.sin(t.bearing * rad) / (111.32 * Math.cos(t.point[1] * rad)), t.point[1] + km * Math.cos(t.bearing * rad) / 110.57];
+}
+
+let near = []; // trains around the view, close up
+let rails = null, railsStale = true, nearTimer = 0, nearDrawn = 0;
+
+function pickNear() {
+  if (map.getZoom() < OTHERS_ZOOM || !snapshot) { near = []; trains3d.others = []; return; }
+  if (railsStale) { rails = railsInView(map); railsStale = false; }
+  const b = map.getBounds(), w = (b.getEast() - b.getWest()) * 0.4, h = (b.getNorth() - b.getSouth()) * 0.4;
+  const now = Date.now();
+  near = snapshot.trains.filter((t) => {
+    if (t.number === wanted || hiddenTypes.has(typeOf(t))) return false;
+    const [x, y] = t.point ?? scheduledPoint(t, now);
+    return x > b.getWest() - w && x < b.getEast() + w && y > b.getSouth() - h && y < b.getNorth() + h;
+  });
+  for (const t of near) {
+    // Once a train has its stretch of track it keeps it, unless that ended where the loaded map did.
+    if (t.point && t.bearing !== null && rails && t.railsTried !== rails && !t.path?.whole) {
+      t.railsTried = rails;
+      const path = rails.path(t.point, t.bearing, 4000, 1000 * Math.min(pace(t) * RUN * 2, t.toNext ?? Infinity) + 200);
+      if (path && (!t.path || path.along.at(-1) - path.start > t.path.along.at(-1) - t.path.start)) t.path = path;
+    }
+  }
+  if (!nearTimer) runNear();
+}
+
+function runNear() {
+  nearTimer = 0;
+  if (!near.length || document.hidden || map.getZoom() < OTHERS_ZOOM) { trains3d.others = []; return; }
+  const now = Date.now();
+  let running = false;
+  const placed = near.map((t) => {
+    const type = typeOf(t);
+    if (!t.point) { running = true; return { t, point: scheduledPoint(t, now), type, bearing: headingBetween(t.from, t.to) }; }
+    const km = moved(t, now);
+    running ||= pace(t) > 0;
+    if (!t.path) return { t, point: straightOn(t, km), type, bearing: t.bearing };
+    const along = Math.min(t.path.start + km, t.path.along.at(-1));
+    return { t, point: pointAt(t.path, along), type, track: t.path, along };
+  });
+  trains3d.others = placed;
+  if (now - nearDrawn > 200) { nearDrawn = now; setData('near', { type: 'FeatureCollection', features: placed.map(({ t, point: at }) => trainFeature(t, at)) }); }
+  map.triggerRepaint();
+  if (running && !reduceMotion) nearTimer = setTimeout(() => requestAnimationFrame(runNear), 25);
+}
+ready.then(() => {
+  map.on('sourcedata', (e) => { if (e.sourceId === 'openmaptiles' && e.tile) railsStale = true; });
+  map.on('moveend', () => { if (!riding) { railsStale = true; pickNear(); } });
+  map.on('idle', () => { if (railsStale) pickNear(); });
+});
 
 const headingBetween = (a, b) => (b.lat === null || b.lng === null || (a.lat === b.lat && a.lng === b.lng) ? null : bearingOf([a.lng, a.lat], [b.lng, b.lat]));
 
@@ -224,7 +293,7 @@ function frame(time) {
   map.triggerRepaint();
   // Real motion only shows close up; further out the 2-second redraw is enough.
   if (!settled || riding) animate();
-  else if (map.getZoom() >= OTHERS_ZOOM && train.position?.speed && !reduceMotion) setTimeout(animate, 40); // slow enough to spare the battery
+  else if (map.getZoom() >= OTHERS_ZOOM && train.position?.pace && !reduceMotion) setTimeout(animate, 40); // slow enough to spare the battery
 }
 
 function drawLine() {
@@ -300,7 +369,7 @@ function renderSummary() {
     el('h1', '', `${snapshot.trains.length.toLocaleString('en-IN')} trains on the map`),
     el('p', '', live ? 'Tap one to follow it.' : 'Placed by timetable. Tap one for its reported position.'),
     typeFilter(),
-    live ? foldCard('note', 'key-note', 'Punctuality', el('p', '', `${count('ok')} are within 15 minutes of schedule. ${count('late')} are later than that and carry a yellow clock. ${count('guess')} have an estimated position and look faded.`)) : '');
+    live ? foldCard('note', 'key-note', 'Punctuality', el('p', '', `${count('ok')} are within 15 minutes of schedule. ${count('late')} are later than that and carry a yellow clock. ${count('guess')} have an estimated position and look faded. Close up, trains run at their reported speed, or a typical one if none is reported.`)) : '');
 }
 
 function typeFilter() {
@@ -322,17 +391,28 @@ function typeFilter() {
 // Loko gives speeds only on the all-trains map.
 const reportedSpeed = (number) => snapshot?.trains.find((t) => t.number === number && t.point && (!station || t.station === station))?.speed ?? null;
 
+function setPace(t) {
+  if (t.position) t.position.pace = paceOf(trainType(t.number, t.name), t.position.speed, t.position.status === 'departed' && t.status !== 'completed' && t.status !== 'cancelled');
+}
+
 async function loadMap() {
   clearTimeout(mapTimer);
   if (document.hidden) return;
   let wait = 60_000;
   try {
+    const before = new Map(snapshot?.trains.map((t) => [`${t.number} ${t.point}`, t]));
     snapshot = await either(loko.fetchMap, '/api/map');
+    for (const t of snapshot.trains) {
+      const same = t.point && before.get(`${t.number} ${t.point}`); // nothing new reported: carry on, don't start over
+      t.since = same?.since ?? Date.now();
+      if (same) t.path = same.path;
+    }
     wait = Math.max(5_000, snapshot.fetchedAt + snapshot.refreshMs - Date.now() + 500);
     renderSummary();
     showInfo(snapshot);
     if (train?.position && train.position.speed === null) { // opened from a link before the map arrived
       train.position.speed = reportedSpeed(train.number);
+      setPace(train);
       renderTrain(false);
     }
     await ready;
@@ -358,6 +438,8 @@ async function loadTrain({ fit = false } = {}) {
     const data = await either(() => loko.fetchTrain(number, station, reportedSpeed(number)), `/api/trains/${encodeURIComponent(number)}`);
     if (number !== wanted) return;
     if (data.position) data.position.speed ??= reportedSpeed(number); // the map may have arrived meanwhile
+    setPace(data);
+    data.since = train && train.updatedAt === data.updatedAt ? train.since : Date.now();
     const first = !train;
     train = data;
     wait = Math.max(5_000, data.fetchedAt + data.refreshMs - Date.now() + 500);
@@ -410,7 +492,8 @@ function whereText(t) {
 function metaText(t) {
   const source = !t.isLive ? 'From the timetable, no live report'
     : t.updatedAt ? `Reported ${ago(Date.parse(t.updatedAt))}` : 'Live report';
-  return `${source}${t.stale ? '. Couldn’t refresh, showing the last answer' : ''}`;
+  const moving = t.isLive && t.position?.pace && t.position.status !== 'at-station' ? '. Position since then is estimated' : '';
+  return `${source}${moving}${t.stale ? '. Couldn’t refresh, showing the last answer' : ''}`;
 }
 
 function renderTrain(scroll) {

@@ -121,7 +121,7 @@ export class Trains3D {
   type = 'custom';
   renderingMode = '3d';
   followed = null; // { track, along, type }: along is the front's distance on the track, km
-  others = []; // { point, bearing, type }
+  others = []; // the same, or { point, bearing, type } where no track is known
 
   onAdd(map, gl) {
     this.map = map;
@@ -161,22 +161,25 @@ export class Trains3D {
   cars() {
     const cars = [];
     const zoom = this.map.getZoom();
-    if (this.followed) {
-      const { track, along, type } = this.followed;
-      const size = this.scale(Math.min(72, 24 + Math.max(0, zoom - 6) * 5), pointAt(track, along)[1]);
+    const onTrack = ({ track, along, type }, pixels, count) => {
+      const size = this.scale(pixels, pointAt(track, along)[1]);
       const unit = size / 1000; // km
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < count; i++) {
         const middle = along - (CAR / 2 + i * STEP) * unit;
         if (i && middle < 0) break; // still inside the first station
         const back = pointAt(track, middle - CAR * 0.35 * unit), ahead = pointAt(track, middle + CAR * 0.35 * unit);
         cars.push({ point: [(back[0] + ahead[0]) / 2, (back[1] + ahead[1]) / 2], bearing: bearingOf(back, ahead), size, type, front: i === 0 });
       }
-    }
+    };
+    if (this.followed) onTrack(this.followed, Math.min(72, 24 + Math.max(0, zoom - 6) * 5), 6);
     if (zoom >= OTHERS_ZOOM) {
       const bounds = this.map.getBounds();
       for (const t of this.others) {
-        if (t.bearing === null || !bounds.contains(t.point)) continue;
-        const size = this.scale(24, t.point[1]);
+        if (!bounds.contains(t.point)) continue;
+        const pixels = Math.min(48, 24 + (zoom - OTHERS_ZOOM) * 6);
+        if (t.track) { onTrack(t, pixels, 4); continue; }
+        if (t.bearing === null) continue;
+        const size = this.scale(pixels, t.point[1]);
         const north = Math.cos(t.bearing * RAD) * size / 110_570, east = Math.sin(t.bearing * RAD) * size / (111_320 * Math.cos(t.point[1] * RAD));
         for (let i = 0; i < 3; i++) {
           const shift = (1 - i) * STEP;

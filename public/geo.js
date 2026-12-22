@@ -82,13 +82,17 @@ export function splitAlong({ coords, along }, d) {
 }
 
 // Carries the last report forward at its reported speed: never past the next halt,
-// and never for more than 10 minutes.
+// and never for more than 10 minutes, counted afresh from when we first saw the report (`since`) so that an
+// already old report still moves. `pace` stands in when no speed is reported.
 export function estimateKm(train, ms) {
   const { position: p, nextHalt, updatedAt } = train;
   if (!p || p.km === null) return null;
-  if (!train.isLive || !p.speed || p.status === 'at-station' || !updatedAt) return p.km;
-  const hours = Math.min(10 / 60, Math.max(0, (ms - Date.parse(updatedAt)) / 3_600_000));
-  const km = p.km + p.speed * hours;
+  const speed = p.pace ?? p.speed;
+  if (!train.isLive || !speed || p.status === 'at-station' || !updatedAt) return p.km;
+  const upTo10 = (from, to) => Math.min(10 / 60, Math.max(0, (to - from) / 3_600_000));
+  const reported = Date.parse(updatedAt);
+  const hours = train.since ? upTo10(reported, train.since) + upTo10(train.since, ms) : upTo10(reported, ms);
+  const km = p.km + speed * hours;
   return nextHalt?.km != null ? Math.max(p.km, Math.min(km, nextHalt.km)) : km;
 }
 

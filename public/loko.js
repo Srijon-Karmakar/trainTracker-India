@@ -3,8 +3,10 @@
 import { buildTrack, nearestKm } from './geo.js';
 
 const BASE = 'https://lokox.devh.in/api/v1/';
-export const MAP_REFRESH = 300_000; // Loko itself updates about every 5 minutes
-export const TRAIN_REFRESH = 120_000;
+// Loko renews the map about every 5 minutes and a train every minute. Asking for the map every 2 means
+// a new report waits 2 minutes at most, for one request.
+export const MAP_REFRESH = 120_000;
+export const TRAIN_REFRESH = 60_000;
 
 const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const iso = (seconds) => (num(seconds) ? new Date(seconds * 1000).toISOString() : null);
@@ -43,6 +45,8 @@ export function normaliseMap({ data, meta }) {
     bearing: num(r[5]),
     delay: num(r[6]),
     reported: Boolean(r[8]),
+    departed: Boolean(r[7]),
+    toNext: num(r[12]) > num(r[10]) ? num(r[12]) - num(r[10]) : null, // km between the last station and the next
     station: r[9],
     speed: num(r[13]),
     seenAt: num(meta?.observedAtMs?.[i]),
