@@ -18,6 +18,7 @@ let track = null;
 let wanted = null; // number the user asked for; guards against late replies
 let station = null; // where the clicked run was last seen, to tell apart runs of one train
 let mapTimer, trainTimer;
+let tapped = null; // where on the map the followed train was tapped; null if it came from search or a link
 const hiddenTypes = new Set();
 
 function el(tag, className, ...children) {
@@ -25,6 +26,15 @@ function el(tag, className, ...children) {
   if (className) node.className = className;
   node.append(...children.filter((c) => c !== null && c !== undefined));
   return node;
+}
+
+// A card that folds to its title. Cards are rebuilt on every refresh, so what was folded is kept here.
+const folded = new Set();
+function foldCard(id, className, title, ...children) {
+  const card = el('details', `card ${className}`, el('summary', '', el('span', '', title), icon('chevron')), ...children);
+  card.open = !folded.has(id);
+  card.ontoggle = () => { if (card.open) folded.delete(id); else folded.add(id); };
+  return card;
 }
 
 for (const node of document.querySelectorAll('[data-icon]')) node.append(icon(node.dataset.icon));
@@ -84,6 +94,15 @@ function fit(bounds, options) {
   map.fitBounds(bounds, { bearing: 0, animate: !reduceMotion, ...options });
 }
 fit(INDIA, { padding: 16, animate: false });
+
+// Makes room for the sheet, and pans at the same zoom only if the train would otherwise be out of sight.
+function reveal(at) {
+  const next = covered(), now = map.getPadding(), { clientWidth: w, clientHeight: h } = map.getContainer();
+  const p = map.project(at), edge = 48;
+  const x = p.x + (next.left - next.right - now.left + now.right) / 2, y = p.y + (next.top - next.bottom - now.top + now.bottom) / 2;
+  const seen = x > next.left + edge && x < w - next.right - edge && y > next.top + edge && y < h - next.bottom - edge;
+  map.easeTo({ padding: next, ...(!seen && { center: at }), duration: reduceMotion ? 0 : 400 });
+}
 const pin = new maplibregl.Marker({ element: el('div', 'pin'), offset: [0, -34] });
 const trains3d = new Trains3D();
 const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 14 });
@@ -137,7 +156,7 @@ const ready = new Promise((resolve) => map.once('load', resolve)).then(async () 
       return Math.min(Math.hypot(p.x - x, p.y - y), Math.hypot(p.x - x, p.y - lift - y));
     };
     const [f] = map.queryRenderedFeatures([[x - reach, y - reach], [x + reach, y + reach]], { layers: trainLayers }).sort((a, b) => away(a) - away(b));
-    if (f) { popup.remove(); select(f.properties.number, f.properties.station); }
+    if (f) { popup.remove(); select(f.properties.number, f.properties.station, f.geometry.coordinates); }
   });
 });
 
@@ -171,7 +190,7 @@ function drawTrains() {
 
 const headingBetween = (a, b) => (b.lat === null || b.lng === null || (a.lat === b.lat && a.lng === b.lng) ? null : bearingOf([a.lng, a.lat], [b.lng, b.lat]));
 
-/* ---------- the followed train: runs up its route, then moves with its reported speed ---------- */
+/* ---------- the followed train: glides into place, then moves with its reported speed ---------- */
 let along = null; // where the 3D train is drawn, km along the track
 let frameId = 0, lastFrame = 0, lastLine = 0;
 let riding = false, cameraReady = false;
@@ -180,6 +199,7 @@ const target = () => {
   const km = train && track ? estimateKm(train, Date.now()) : null;
   return km === null ? null : toAlong(track, km);
 };
+const kmPerPixel = () => 40_075 * Math.cos(map.getCenter().lat * Math.PI / 180) / (512 * 2 ** map.getZoom());
 const animate = () => { frameId ||= requestAnimationFrame(frame); };
 
 function frame(time) {
@@ -188,7 +208,7 @@ function frame(time) {
   if (goal === null || document.hidden) return;
   const dt = Math.min(0.1, (time - lastFrame) / 1000);
   lastFrame = time;
-  along ??= 0;
+  along ??= Math.max(0, goal - 140 * kmPerPixel());
   const gap = goal - along;
   const settled = reduceMotion || Math.abs(gap) < 0.002;
   along = settled ? goal : along + gap * (1 - Math.exp(-dt / 0.7));
@@ -231,7 +251,16 @@ function setRiding(on) {
   map.once('moveend', () => { cameraReady = riding; animate(); });
   map.flyTo({ ...rideCamera(), padding: covered(), zoom: 15.8, pitch: 62, duration: reduceMotion ? 0 : 3500, essential: true });
 }
-const rideLabel = () => (riding ? [icon('route'), 'Show the whole route'] : [icon('ride'), 'Ride along in 3D']);
+const rideLabel = () => (riding ? [icon('close'), 'Stop riding'] : [icon('ride'), 'Ride along in 3D']);
+
+// Never zooms out by itself: a tapped train stays where it is, a searched one is flown to.
+function showTrain() {
+  const goal = target();
+  const at = goal === null ? train.position?.point : pointAt(track, goal);
+  if (!at) { if (track) fitRoute(); return; }
+  if (tapped) reveal(at);
+  else map.flyTo({ center: at, zoom: Math.max(map.getZoom(), 8), padding: covered(), animate: !reduceMotion });
+}
 
 function fitRoute() {
   const box = track.coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(track.coords[0], track.coords[0]));
@@ -271,7 +300,7 @@ function renderSummary() {
     el('h1', '', `${snapshot.trains.length.toLocaleString('en-IN')} trains on the map`),
     el('p', '', live ? 'Tap one to follow it.' : 'Placed by timetable. Tap one for its reported position.'),
     typeFilter(),
-    live ? el('p', 'card key-note', icon('info'), el('span', '', `${count('ok')} are within 15 minutes of schedule. ${count('late')} are later than that and carry a yellow clock. ${count('guess')} have an estimated position and look faded.`)) : '');
+    live ? foldCard('note', 'key-note', 'Punctuality', el('p', '', `${count('ok')} are within 15 minutes of schedule. ${count('late')} are later than that and carry a yellow clock. ${count('guess')} have an estimated position and look faded.`)) : '');
 }
 
 function typeFilter() {
@@ -339,7 +368,7 @@ async function loadTrain({ fit = false } = {}) {
     track = buildTrack(data.line, data.places?.length ? data.places : data.stops);
     setData('stops', { type: 'FeatureCollection', features: data.stops.filter((s) => s.halt && s.lat !== null && s.lng !== null).map((s) => point([s.lng, s.lat], { name: s.name })) });
     drawFollowed();
-    if ((first || fit) && track) fitRoute();
+    if (first || fit) showTrain();
   } catch (e) {
     if (number !== wanted) return;
     if (!train) renderMessage(number, e.message);
@@ -393,7 +422,7 @@ function renderTrain(scroll) {
   const parts = [top];
   if (t.exceptions.length) parts.push(el('p', 'card notice', icon('alert'), el('span', '', t.exceptions.join(' '))));
 
-  const now = el('div', 'card now', el('p', 'where', whereText(t)));
+  const now = foldCard('now', 'now', whereText(t));
   const facts = el('div', 'facts');
   if (t.delay !== null && t.isLive) facts.append(el('p', t.delay > 0 ? 'late' : 'ontime', icon('clock'), delayText(t.delay).replace(/^o/, 'O')));
   if (t.isLive && t.position?.speed) facts.append(el('p', '', icon('gauge'), `${Math.round(t.position.speed)} km/h`));
@@ -405,8 +434,11 @@ function renderTrain(scroll) {
     const ride = el('button', 'ride', ...rideLabel());
     ride.id = 'ride';
     ride.type = 'button';
-    ride.onclick = () => { if (!track) return; if (riding) { setRiding(false); fitRoute(); } else setRiding(true); };
-    now.append(ride);
+    ride.onclick = () => { if (track) setRiding(!riding); };
+    const whole = el('button', 'ride plain', icon('route'), 'Whole route');
+    whole.type = 'button';
+    whole.onclick = () => { if (track) { setRiding(false); fitRoute(); } };
+    now.append(el('div', 'actions', ride, whole));
   }
   parts.push(now);
 
@@ -414,7 +446,7 @@ function renderTrain(scroll) {
   const halts = t.stops.filter((s) => s.halt);
   const isPast = (s) => (km != null && s.km !== null ? s.km <= km + 0.05 : s.status === 'departed');
   const hereIndex = t.position ? halts.findLastIndex(isPast) : -1;
-  const list = el('ol', 'card stops');
+  const list = el('ol', 'stops');
   halts.forEach((s, i) => {
     const sched = hhmm(s.schedArr ?? s.schedDep);
     const real = hhmm(s.schedArr ? s.arr : s.dep);
@@ -425,14 +457,15 @@ function renderTrain(scroll) {
     if (i === hereIndex) li.setAttribute('aria-current', 'location');
     list.append(li);
   });
-  parts.push(list);
+  parts.push(foldCard('stops', 'stops-card', `${halts.length} stops`, list));
   $('train').replaceChildren(...parts);
   if (scroll) $('content').scrollTop = 0;
 }
 
 /* ---------- selection, kept in the URL so a train can be shared ---------- */
-function select(number, seenAt = null) {
+function select(number, seenAt = null, at = null) {
   station = seenAt || null;
+  tapped = at;
   const hash = number ? `#${encodeURIComponent(number)}` : '';
   if (location.hash !== hash) history.pushState(null, '', hash || location.pathname);
   applyHash();
@@ -449,7 +482,9 @@ async function applyHash() {
   document.title = number ? `${number} – Train tracker` : 'Train tracker – Indian Railways on a map';
   if (number) renderMessage(number, 'Finding this train…');
   setRiding(false);
-  sheet.set(number ? 'half' : 'peek');
+  sheet.set(number ? 'half' : 'peek', { quiet: true });
+  if (tapped) reveal(tapped);
+  else map.easeTo({ padding: covered(), ...(!number && { pitch: 0, bearing: 0 }), duration: reduceMotion ? 0 : 400 });
   $('content').scrollTop = 0;
   train = null; track = null; along = null;
   trains3d.followed = null;
@@ -458,7 +493,11 @@ async function applyHash() {
   if (number !== wanted) return;
   if (!train) clearFollowed();
   drawTrains();
-  if (!number) fit(INDIA, { padding: 16, pitch: 0 });
+  if (!train && tapped) { // hold its place while the details load
+    pin.getElement().replaceChildren(trainIcon(trainType(number), ''));
+    pin.getElement().hidden = false;
+    pin.setLngLat(tapped).addTo(map);
+  }
 }
 
 /* ---------- search ---------- */
@@ -505,7 +544,7 @@ document.addEventListener('click', (e) => { if (!$('search').contains(e.target))
 
 /* ---------- start ---------- */
 // Back, forward or an edited link: forget which run was tapped before.
-for (const event of ['popstate', 'hashchange']) addEventListener(event, () => { station = null; applyHash(); });
+for (const event of ['popstate', 'hashchange']) addEventListener(event, () => { station = null; tapped = null; applyHash(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadMap(); loadTrain(); } });
 ready.then(() => setInterval(() => {
   if (document.hidden) return;

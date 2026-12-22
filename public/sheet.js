@@ -8,7 +8,12 @@ export class Sheet {
 
   constructor({ panel, handle, content, onChange }) {
     Object.assign(this, { panel, handle, content, onChange });
-    handle.addEventListener('click', () => this.set({ peek: 'half', half: 'full', full: 'peek' }[this.snap]));
+    handle.addEventListener('click', () => {
+      if (!wide.matches) { this.set({ peek: 'half', half: 'full', full: 'peek' }[this.snap]); return; }
+      panel.classList.toggle('collapsed'); // side card: down to its heading and back
+      content.scrollTop = 0;
+      this.#describe();
+    });
     panel.addEventListener('touchstart', (e) => this.#start(e), { passive: true });
     panel.addEventListener('touchmove', (e) => this.#move(e), { passive: false });
     for (const type of ['touchend', 'touchcancel']) panel.addEventListener(type, () => this.#end());
@@ -28,10 +33,16 @@ export class Sheet {
   set(snap, { quiet = false } = {}) {
     this.snap = snap;
     this.#height(this.heights()[snap]);
-    this.handle.setAttribute('aria-expanded', String(snap !== 'peek'));
-    this.handle.setAttribute('aria-label', snap === 'full' ? 'Shrink details' : 'Expand details');
+    this.#describe();
     if (snap === 'peek') this.content.scrollTop = 0;
     if (!quiet) this.onChange?.();
+  }
+
+  #describe() {
+    const open = wide.matches ? !this.panel.classList.contains('collapsed') : this.snap !== 'peek';
+    const shrinks = wide.matches ? open : this.snap === 'full';
+    this.handle.setAttribute('aria-expanded', String(open));
+    this.handle.setAttribute('aria-label', shrinks ? 'Collapse details' : 'Expand details');
   }
 
   #height(px) { document.documentElement.style.setProperty('--sheet', `${Math.round(px)}px`); }
